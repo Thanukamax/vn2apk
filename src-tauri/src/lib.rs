@@ -2,6 +2,7 @@ mod autodetect;
 mod error;
 mod error_translate;
 mod pipeline;
+mod platform;
 mod settings;
 mod state;
 mod toolchain;
@@ -45,6 +46,7 @@ async fn cmd_save_settings(
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<(), AppError> {
+    let settings = settings.expand_paths();
     save_settings_to_disk(&app_handle, &settings)?;
     *state.settings.lock().unwrap() = settings;
     Ok(())
@@ -80,8 +82,11 @@ async fn cmd_generate_keystore(
     storepass: String,
     keypass: String,
     dname: String,
+    state: State<'_, AppState>,
 ) -> Result<(), AppError> {
-    generate_keystore(&app_handle, &keystore_path, &alias, &storepass, &keypass, &dname).await
+    let java_home = state.settings.lock().unwrap().java_home.clone();
+    let keytool = platform::jdk_tool(&java_home, "keytool");
+    generate_keystore(&app_handle, &keytool, &keystore_path, &alias, &storepass, &keypass, &dname).await
 }
 
 // ── Pipeline ─────────────────────────────────────────────────────────────────
@@ -167,6 +172,7 @@ async fn cmd_open_file_manager(path: String) -> Result<(), AppError> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    platform::fix_gui_path();
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())

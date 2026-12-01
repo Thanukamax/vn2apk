@@ -1,5 +1,6 @@
 use crate::error::AppError;
 use crate::pipeline::types::LogLine;
+use crate::platform;
 use crate::settings::AppSettings;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,34 +26,28 @@ pub fn emit_log(app: &AppHandle, level: &str, msg: &str) {
     );
 }
 
-/// Prefer Java 21 over Java 25 — Gradle 8.7 (bundled in cordova-android 13)
-/// doesn't support Java 25 class files (major version 69). Java 21 is LTS and works.
+/// Prefer Java 21 over Java 22+ — Gradle 8.7 (bundled in cordova-android 13)
+/// doesn't support newer class files (Java 25 = major version 69). Java 21 is LTS and works.
 fn best_java_home(settings: &AppSettings) -> String {
-    // If the configured JAVA_HOME is Java 21 or lower, use it as-is
     if !settings.java_home.is_empty() {
-        let java_bin = PathBuf::from(&settings.java_home).join("bin/java");
-        if java_bin.exists() {
-            // Check if it's Java 25 — if so, prefer Java 21 if available
-            let j21 = Path::new("/usr/lib/jvm/java-21-openjdk");
-            if settings.java_home.contains("java-25") && j21.join("bin/java").exists() {
-                return j21.to_string_lossy().into_owned();
+        let configured = PathBuf::from(&settings.java_home);
+        if configured.join("bin/java").exists() {
+            let major = platform::java_major(&configured);
+            if major.map_or(true, |m| m <= 21) {
+                return settings.java_home.clone();
+            }
+            // Configured JDK is too new — swap in a compatible one if installed
+            if let Some(alt) = platform::best_jdk()
+                .filter(|p| platform::java_major(p).map_or(false, |m| m <= 21))
+            {
+                return alt.to_string_lossy().into_owned();
             }
             return settings.java_home.clone();
         }
     }
-    // Auto-discover: prefer Java 21, fall back to whatever is available
-    let preferred = [
-        "/usr/lib/jvm/java-21-openjdk",
-        "/usr/lib/jvm/java-17-openjdk",
-        "/usr/lib/jvm/java-21",
-        "/usr/lib/jvm/java-17",
-    ];
-    for p in &preferred {
-        if Path::new(p).join("bin/java").exists() {
-            return p.to_string();
-        }
-    }
-    settings.java_home.clone()
+    platform::best_jdk()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| settings.java_home.clone())
 }
 
 pub fn build_env(settings: &AppSettings) -> HashMap<String, String> {
@@ -102,6 +97,10 @@ pub fn build_env(settings: &AppSettings) -> HashMap<String, String> {
     let home = std::env::var("HOME").unwrap_or_default();
     path_extras.push(format!("{}/.npm-global/bin", home));
     path_extras.push(format!("{}/.local/bin", home));
+    if cfg!(target_os = "macos") {
+        path_extras.push("/opt/homebrew/bin".into());
+        path_extras.push("/usr/local/bin".into());
+    }
 
     let existing = env.get("PATH").cloned().unwrap_or_default();
     path_extras.push(existing);
@@ -177,6 +176,8 @@ pub fn find_cordova(settings: &AppSettings) -> Result<String, AppError> {
     let home = std::env::var("HOME").unwrap_or_default();
     let candidates = [
         format!("{}/.npm-global/bin/cordova", home),
+        format!("{}/nodejs/bin/cordova", home),
+        "/opt/homebrew/bin/cordova".to_string(),
         "/usr/local/bin/cordova".to_string(),
         "/usr/bin/cordova".to_string(),
     ];

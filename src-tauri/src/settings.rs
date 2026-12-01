@@ -17,6 +17,35 @@ pub struct AppSettings {
     pub renpy_sdk_path: String,
 }
 
+impl AppSettings {
+    /// Expand a leading `~` in every path field — the UI defaults (e.g. the generated
+    /// keystore `~/vn2apk-release.jks`) are stored verbatim, but Rust/child processes
+    /// don't do shell tilde expansion.
+    pub fn expand_paths(mut self) -> Self {
+        let home = crate::platform::home_dir();
+        let expand = |s: &mut String| {
+            if s == "~" {
+                *s = home.clone();
+            } else if let Some(rest) = s.strip_prefix("~/") {
+                *s = format!("{home}/{rest}");
+            }
+        };
+        for f in [
+            &mut self.android_sdk_path,
+            &mut self.gradle_home,
+            &mut self.java_home,
+            &mut self.node_path,
+            &mut self.cordova_path,
+            &mut self.keystore_path,
+            &mut self.output_dir,
+            &mut self.renpy_sdk_path,
+        ] {
+            expand(f);
+        }
+        self
+    }
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -50,7 +79,7 @@ pub fn load_settings(app_handle: &tauri::AppHandle) -> Result<AppSettings, AppEr
     }
     let content = std::fs::read_to_string(&path)?;
     let settings: AppSettings = serde_json::from_str(&content)?;
-    Ok(settings)
+    Ok(settings.expand_paths())
 }
 
 pub fn save_settings_to_disk(
@@ -61,4 +90,26 @@ pub fn save_settings_to_disk(
     let content = serde_json::to_string_pretty(settings)?;
     std::fs::write(&path, content)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AppSettings;
+
+    #[test]
+    fn expands_tilde_paths_only() {
+        let home = crate::platform::home_dir();
+        let s = AppSettings {
+            keystore_path: "~/vn2apk-release.jks".into(),
+            output_dir: "~".into(),
+            java_home: "/opt/jdk".into(),
+            node_path: "~user/node".into(),
+            ..Default::default()
+        }
+        .expand_paths();
+        assert_eq!(s.keystore_path, format!("{home}/vn2apk-release.jks"));
+        assert_eq!(s.output_dir, home);
+        assert_eq!(s.java_home, "/opt/jdk");
+        assert_eq!(s.node_path, "~user/node");
+    }
 }

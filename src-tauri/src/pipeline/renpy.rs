@@ -110,9 +110,14 @@ fn find_renpy_apk(sdk_path: &str, game_path: &Path, app_name: &str) -> Option<Pa
 }
 
 /// Generate the android.keystore RAPT expects: alias "android", password "android".
-async fn ensure_rapt_keystore(app: &AppHandle, dest: &Path) -> Result<(), AppError> {
+async fn ensure_rapt_keystore(
+    app: &AppHandle,
+    dest: &Path,
+    settings: &AppSettings,
+) -> Result<(), AppError> {
     use tokio::process::Command;
-    let status = Command::new("keytool")
+    let keytool = crate::platform::jdk_tool(&settings.java_home, "keytool");
+    let status = Command::new(&keytool)
         .args([
             "-genkeypair",
             "-keystore", &dest.to_string_lossy(),
@@ -200,7 +205,7 @@ async fn run_pipeline_inner(
     let keystore_dest = game_path.join("android.keystore");
     let _ = std::fs::remove_file(&keystore_dest);
     emit_log(app, "info", "Generating android.keystore for RAPT signing...");
-    ensure_rapt_keystore(app, &keystore_dest).await.map_err(|e| {
+    ensure_rapt_keystore(app, &keystore_dest, settings).await.map_err(|e| {
         emit_stage(app, PipelineStage::Build, StageStatus::Failed);
         e
     })?;

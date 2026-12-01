@@ -53,6 +53,30 @@ bun run tauri dev
 bun run tauri build
 ```
 
+### macOS (Apple Silicon / Intel)
+
+```bash
+# One-time: Rust toolchain + Xcode command line tools
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+xcode-select --install
+
+bun install
+bun run build:mac              # native arch → .app + .dmg
+bun run build:mac:universal    # arm64 + x86_64 (needs: rustup target add x86_64-apple-darwin aarch64-apple-darwin)
+```
+
+Output lands in `src-tauri/target/release/bundle/{macos,dmg}/` (or `target/universal-apple-darwin/...`).
+Drag `vn2apk.app` into `/Applications`.
+
+The build is **ad-hoc signed, not notarized**. If you copy the `.dmg` to another Mac and it says the app is "damaged", clear the quarantine flag:
+`xattr -dr com.apple.quarantine /Applications/vn2apk.app`
+
+macOS notes:
+- Apps launched from Finder don't inherit your shell `PATH`. vn2apk reads it from your login shell at startup, and also checks Homebrew (`/opt/homebrew/bin`, `/usr/local/bin`).
+- JDKs are found via `/usr/libexec/java_home`, `/Library/Java/JavaVirtualMachines`, and Homebrew `openjdk@21`/`@17`. The Toolchain page installs Temurin 21 to `~/jdk` (JAVA_HOME `~/jdk/Contents/Home`).
+- The Android SDK defaults to Android Studio's `~/Library/Android/sdk` when present.
+- Ren'Py SDK is installed from the official macOS `.dmg`.
+
 ---
 
 ## How it works

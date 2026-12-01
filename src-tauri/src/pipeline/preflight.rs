@@ -27,22 +27,18 @@ impl PreflightIssue {
     }
 }
 
-/// Returns available disk space in /tmp in megabytes, using `df`.
+/// Returns available disk space in /tmp in megabytes, using POSIX `df -Pk`
+/// (GNU-only flags like `--output` fail on macOS/BSD).
 fn tmp_free_mb() -> Option<u64> {
-    let out = Command::new("df")
-        .args(["--output=avail", "-B1", "/tmp"])
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    // Output looks like:
-    //    Avail
-    // 12345678
-    for line in text.lines().skip(1) {
-        if let Ok(bytes) = line.trim().parse::<u64>() {
-            return Some(bytes / (1024 * 1024));
-        }
-    }
-    None
+    let out = Command::new("df").args(["-Pk", "/tmp"]).output().ok()?;
+    parse_df_avail_mb(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `df -Pk` output: header line, then `fs 1024-blocks used avail capacity mount`.
+fn parse_df_avail_mb(text: &str) -> Option<u64> {
+    let line = text.lines().nth(1)?;
+    let kb: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
+    Some(kb / 1024)
 }
 
 /// Check whether `java` is available (via JAVA_HOME or PATH).
@@ -236,4 +232,26 @@ pub fn run_preflight(engine: &str, game_path: &str, settings: &AppSettings) -> V
     }
 
     issues
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_df_avail_mb;
+
+    #[test]
+    fn parses_macos_df() {
+        let out = "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 482797652 300000000 102400 75% /System/Volumes/Data\n";
+        assert_eq!(parse_df_avail_mb(out), Some(100));
+    }
+
+    #[test]
+    fn parses_linux_df() {
+        let out = "Filesystem     1024-blocks    Used Available Capacity Mounted on\ntmpfs              8000000  100000   2048000       2% /tmp\n";
+        assert_eq!(parse_df_avail_mb(out), Some(2000));
+    }
+
+    #[test]
+    fn garbage_is_none() {
+        assert_eq!(parse_df_avail_mb("nope"), None);
+    }
 }

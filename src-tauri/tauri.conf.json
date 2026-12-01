@@ -45,8 +45,12 @@
       }
     },
     "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-",
       "dmg": {}
-    }
+    },
+    "category": "DeveloperTool",
+    "shortDescription": "Convert PC VN/RPG game folders to signed Android APKs"
   },
   "plugins": {
     "shell": {

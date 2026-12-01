@@ -1,3 +1,4 @@
+use crate::platform;
 use crate::settings::AppSettings;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +31,7 @@ fn find_android_sdk() -> String {
     // 2. Common locations
     let home = home_dir();
     let candidates = [
+        format!("{home}/Library/Android/sdk"), // Android Studio default on macOS
         format!("{home}/Android/Sdk"),
         format!("{home}/android-sdk"),
         format!("{home}/.android/sdk"),
@@ -106,47 +108,26 @@ fn find_java_home() -> String {
             return v;
         }
     }
-    // Derive from `java` binary via readlink -f
-    if let Ok(java_path) = which::which("java") {
-        let resolved = std::fs::canonicalize(&java_path).unwrap_or(java_path);
-        // resolved is like /usr/lib/jvm/java-25-openjdk/bin/java
-        // JAVA_HOME is two levels up
-        if let Some(bin_dir) = resolved.parent() {
-            if let Some(java_home) = bin_dir.parent() {
-                if java_home.join("bin/javac").exists() || java_home.join("bin/java").exists() {
-                    return java_home.to_string_lossy().into_owned();
-                }
+    // macOS registry of installed JDKs (ignores the /usr/bin/java stub)
+    #[cfg(target_os = "macos")]
+    for args in [&["-v", "21"][..], &["-v", "17"][..], &[][..]] {
+        if let Ok(out) = std::process::Command::new("/usr/libexec/java_home").args(args).output() {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if out.status.success() && !p.is_empty() && Path::new(&p).join("bin/java").exists() {
+                return p;
             }
         }
     }
-    // Scan /usr/lib/jvm/ — prefer Java 21 (LTS, compatible with cordova-android 13's Gradle 8.7)
-    // Java 25 class files (major version 69) are not supported by Gradle 8.7.
-    let jvm_dir = Path::new("/usr/lib/jvm");
-    if jvm_dir.is_dir() {
-        if let Ok(entries) = std::fs::read_dir(jvm_dir) {
-            let mut jdks: Vec<String> = entries
-                .flatten()
-                .filter_map(|e| {
-                    let path = e.path();
-                    if path.is_dir() && path.join("bin/javac").exists() {
-                        Some(path.to_string_lossy().into_owned())
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            // Sort descending — but penalise java-25+ to prefer java-21
-            jdks.sort_by(|a, b| {
-                let score = |s: &str| -> i32 {
-                    if s.contains("java-21") { 100 }
-                    else if s.contains("java-17") { 90 }
-                    else if s.contains("java-11") { 80 }
-                    else { 50 }
-                };
-                score(b).cmp(&score(a))
-            });
-            if let Some(jdk) = jdks.first() {
-                return jdk.clone();
+    // Known install locations, ranked (prefer 21 — Gradle 8.7 rejects Java 22+ class files)
+    if let Some(jdk) = platform::best_jdk() {
+        return jdk.to_string_lossy().into_owned();
+    }
+    // Derive from `java` on PATH (skip the macOS /usr/bin stub)
+    if let Ok(java_path) = which::which("java") {
+        let resolved = std::fs::canonicalize(&java_path).unwrap_or(java_path);
+        if let Some(java_home) = resolved.parent().and_then(|b| b.parent()) {
+            if java_home != Path::new("/usr") && java_home.join("bin/java").exists() {
+                return java_home.to_string_lossy().into_owned();
             }
         }
     }
@@ -164,6 +145,8 @@ fn find_cordova() -> String {
     let candidates = [
         format!("{home}/.npm-global/bin/cordova"),
         format!("{home}/.local/bin/cordova"),
+        format!("{home}/nodejs/bin/cordova"),
+        "/opt/homebrew/bin/cordova".to_string(),
         "/usr/local/bin/cordova".to_string(),
         "/usr/bin/cordova".to_string(),
     ];
@@ -250,5 +233,5 @@ fn find_renpy_sdk() -> String {
 }
 
 fn home_dir() -> String {
-    std::env::var("HOME").unwrap_or_else(|_| "/tmp".into())
+    platform::home_dir()
 }

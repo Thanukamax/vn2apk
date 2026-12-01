@@ -13,11 +13,13 @@ interface FieldDef {
   isFile?: boolean;
 }
 
+const IS_MAC = navigator.userAgent.includes("Mac");
+
 const FIELDS: FieldDef[] = [
   {
     key: "android_sdk_path",
     label: "Android SDK Path",
-    placeholder: "~/android-sdk",
+    placeholder: IS_MAC ? "~/Library/Android/sdk" : "~/android-sdk",
     isDir: true,
   },
   {
@@ -26,7 +28,9 @@ const FIELDS: FieldDef[] = [
     placeholder: "~/gradle/gradle-8.12",
     isDir: true,
   },
-  { key: "java_home", label: "Java Home", placeholder: "/usr/lib/jvm/java-17-openjdk", isDir: true },
+  { key: "java_home", label: "Java Home", placeholder: IS_MAC
+      ? "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home"
+      : "/usr/lib/jvm/java-21-openjdk", isDir: true },
   { key: "node_path", label: "Node.js Path (optional)", placeholder: "/usr/bin/node" },
   {
     key: "cordova_path",
